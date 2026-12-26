@@ -1,4 +1,4 @@
-#define MyAppVersion "0.5.0"
+#define MyAppVersion "0.6.0"
 [Setup]
 AppId={{B205E53F-86A2-421A-9A88-B48CFB59ECF4}
 AppName=FCOnline Alert

@@ -108,18 +108,38 @@ def apply_package(base, remote_manifest_bytes, payloads):
             raise
 
 
-def install_if_new(base, ask=lambda version: True):
+def check_for_update(base):
+    """Return a pinned candidate or None without changing the installation."""
     commit = current_commit()
     raw = read_remote(MANIFEST, commit)
     remote = parse_manifest(raw)
     local = current_manifest(base)
     rv, lv = version_tuple(remote["version"]), version_tuple(local["version"])
-    if rv < lv:
+    if rv < lv or (rv == lv and check_integrity(base, remote)):
+        return None
+    return commit, raw, remote["version"]
+
+
+def install_candidate(base, candidate):
+    """Download all files at the checked commit, then install as a transaction."""
+    commit, raw, version = candidate
+    remote = parse_manifest(raw)
+    if remote["version"] != version:
+        raise ValueError("버전 불일치")
+    local = current_manifest(base)
+    if version_tuple(version) < version_tuple(local["version"]):
         return "현재 버전이 더 최신입니다."
-    if rv == lv and check_integrity(base, remote):
+    if version_tuple(version) == version_tuple(local["version"]) and check_integrity(base, remote):
         return "최신 버전입니다."
-    if not ask(remote["version"]):
-        return "업데이트를 건너뛰었습니다."
     payloads = {name: read_remote(name, commit) for name in sorted(MANAGED)}
     apply_package(base, raw, payloads)
-    return f"v{remote['version']} 업데이트 완료"
+    return f"v{version} 업데이트 완료"
+
+
+def install_if_new(base, ask=lambda version: True):
+    candidate = check_for_update(base)
+    if candidate is None:
+        return "최신 버전입니다."
+    if not ask(candidate[2]):
+        return "업데이트를 건너뛰었습니다."
+    return install_candidate(base, candidate)

@@ -1,0 +1,92 @@
+name: Build Windows installer
+on:
+  push:
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/windows-installer.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: windows-installer
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Install build dependencies
+        run: |
+          python -m pip install pyinstaller==6.13.0 Pillow==11.2.1 pytesseract==0.3.13 requests==2.32.4
+          if ($LASTEXITCODE -ne 0) { throw 'Python dependencies failed' }
+          choco install tesseract -y --no-progress
+          if ($LASTEXITCODE -notin @(0,1641,3010)) { throw 'Tesseract installation failed' }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -notin @(0,1641,3010)) { throw 'Inno Setup installation failed' }
+          }
+      - name: Bundle OCR models and runtime
+        working-directory: desktop
+        run: |
+          $candidates = @("$env:ProgramFiles\Tesseract-OCR", "${env:ProgramFiles(x86)}\Tesseract-OCR")
+          $src = $candidates | Where-Object { Test-Path (Join-Path $_ 'tesseract.exe') } | Select-Object -First 1
+          if (!$src) { throw 'Tesseract executable not found' }
+          New-Item -ItemType Directory -Force ocr/tessdata | Out-Null
+          Copy-Item "$src\*" ocr -Recurse -Force
+          $dataBase = 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0'
+          foreach ($lang in @('kor','eng')) {
+            Invoke-WebRequest "$dataBase/$lang.traineddata" -OutFile "ocr/tessdata/$lang.traineddata"
+          }
+          Invoke-WebRequest 'https://raw.githubusercontent.com/tesseract-ocr/tesseract/5.5.0/LICENSE' -OutFile 'ocr/TESSERACT-LICENSE.txt'
+          Invoke-WebRequest "$dataBase/LICENSE" -OutFile 'ocr/TESSDATA-LICENSE.txt'
+          $env:TESSDATA_PREFIX = (Resolve-Path ocr/tessdata).Path
+          $langs = & .\ocr\tesseract.exe --list-langs
+          $langs | Write-Host
+          if ($LASTEXITCODE -ne 0 -or $langs -notcontains 'kor' -or $langs -notcontains 'eng') { throw 'OCR language check failed' }
+      - name: Freeze Windows app
+        working-directory: desktop
+        run: |
+          python -m py_compile alert.py
+          python -m PyInstaller --noconfirm --clean --windowed --onedir --name FCOnlineAlert --add-data "ocr;ocr" alert.py
+          if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
+          $bundled = (Resolve-Path 'dist/FCOnlineAlert/_internal/ocr/tesseract.exe').Path
+          $env:TESSDATA_PREFIX = (Resolve-Path 'dist/FCOnlineAlert/_internal/ocr/tessdata').Path
+          $langs = & $bundled --list-langs
+          if ($LASTEXITCODE -ne 0 -or $langs -notcontains 'kor' -or $langs -notcontains 'eng') { throw 'Bundled OCR verification failed' }
+          if (!(Test-Path 'dist/FCOnlineAlert/FCOnlineAlert.exe')) { throw 'Missing program executable' }
+      - name: Build installer
+        working-directory: desktop
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc setup.iss
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path 'output/FIFA_Alert_Setup.exe')) { throw 'Setup creation failed' }
+          Get-FileHash 'output/FIFA_Alert_Setup.exe' -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FIFA_Alert_Setup
+          path: desktop/output/FIFA_Alert_Setup.exe
+          if-no-files-found: error
+      - name: Publish installer release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $line = Select-String -Path desktop/alert.py -Pattern "^VERSION='([0-9.]+)'"
+          $version = $line.Matches[0].Groups[1].Value
+          $tag = "v$version"
+          gh release view $tag --repo "$env:GITHUB_REPOSITORY" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $tag already exists; increment VERSION before publishing a new build."
+            exit 0
+          }
+          gh release create $tag desktop/output/FIFA_Alert_Setup.exe --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "FCOnline Alert $tag" --notes "Windows x64 installer with bundled Python and Korean OCR. Unsigned setup. Existing settings remain in LocalAppData."
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }

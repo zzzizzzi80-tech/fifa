@@ -1,0 +1,9 @@
+{
+  "version": "0.5.1",
+  "files": {
+    "alert.py": "f733f66822d600deedb4030f3d78b73634bf005f300e2b24676621bb29ca1b2f",
+    "idle_input.py": "57b3130b8268476e487d427f3ee4f6af0d4631cb0bd92da4dbfdff898d1d7f79",
+    "updater.py": "d6162eed9c9c21fcaf0d74d1c014b3487f1942119f34cd9ca96b1e4f3e0d52e1",
+    "README.txt": "c70372f2129368be0372724ac9a61a409fd4c737994f479f5a9d674efecb7ad2"
+  }
+}

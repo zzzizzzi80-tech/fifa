@@ -1,0 +1,10 @@
+# Never commit local settings or credentials
+settings.json
+*.env
+.env
+*.pem
+*.key
+__pycache__/
+*.pyc
+runtime/
+venv/
